@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=WhyNoMe
+Comment=长按查看当前应用快捷键
+Exec=whynome
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;
+StartupNotify=false

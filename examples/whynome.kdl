@@ -1,0 +1,12 @@
+// 可选：把此规则加入 niri 配置，使预览面板靠右浮动且打开时不自动聚焦。
+// 不包含任何全局按键绑定。应用不会自动修改你的桌面配置。
+window-rule {
+    match app-id=r#"^io\.whynome\.WhyNoMe$"#
+    open-floating true
+    open-focused false
+    // Keep the first surface invisible until its final size and position are ready.
+    opacity 0.0
+    default-column-width { fixed 480; }
+    default-window-height { fixed 200; }
+    default-floating-position x=16 y=16 relative-to="top-right"
+}

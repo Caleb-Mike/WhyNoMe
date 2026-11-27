@@ -1,0 +1,10 @@
+# 仅作格式示例：先核对自己的 niri 绑定，再改名为 .toml 放入用户 shortcuts/。
+schema_version = 1
+
+[[shortcuts]]
+id = "niri.open-terminal"
+scope = "desktop"
+keys = ["Super+Enter"]
+action = "打开终端（请核对本机配置）"
+source = "~/.config/niri/config.kdl"
+enabled = false

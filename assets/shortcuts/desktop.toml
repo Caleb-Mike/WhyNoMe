@@ -1,0 +1,3 @@
+# niri 和 DMS 的绑定由用户配置决定，不假设存在通用默认键。
+schema_version = 1
+shortcuts = []

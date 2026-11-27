@@ -1,0 +1,22 @@
+schema_version = 1
+
+[[shortcuts]]
+id = "kitty.copy"
+scope = "app:kitty"
+keys = ["Ctrl+Shift+C"]
+action = "复制选区"
+source = "kitty 默认配置；本机配置可能覆盖"
+
+[[shortcuts]]
+id = "kitty.paste"
+scope = "app:kitty"
+keys = ["Ctrl+Shift+V"]
+action = "粘贴剪贴板"
+source = "kitty 默认配置；本机配置可能覆盖"
+
+[[shortcuts]]
+id = "kitty.new-tab"
+scope = "app:kitty"
+keys = ["Ctrl+Shift+T"]
+action = "新建标签页"
+source = "kitty 默认配置；本机配置可能覆盖"
