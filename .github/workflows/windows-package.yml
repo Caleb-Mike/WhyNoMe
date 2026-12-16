@@ -1,0 +1,40 @@
+name: Windows search package
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --no-default-features
+      - run: cargo build --release --locked --no-default-features
+      - run: python scripts/package.py windows target/release/whynome.exe
+      - name: Smoke test the extracted package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive (Get-Item target/dist/*.zip) -DestinationPath "$env:RUNNER_TEMP/package"
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP/package" -Recurse -Filter whynome.exe).FullName
+          & $exe --config-dir "$env:RUNNER_TEMP/catalog" init
+          if ($LASTEXITCODE) { throw "init failed" }
+          & $exe --config-dir "$env:RUNNER_TEMP/catalog" validate
+          if ($LASTEXITCODE) { throw "validate failed" }
+          $result = & $exe list --app kitty --query Ctrl+Shift+T
+          if ($result -notmatch 'Ctrl\+Shift\+T') { throw "Missing shortcut" }
+          $process = Start-Process $exe -PassThru
+          try {
+            for ($i = 0; $i -lt 50; $i++) {
+              Start-Sleep -Milliseconds 200
+              $process.Refresh()
+              if ($process.HasExited) { throw "Search exited before showing a window" }
+              if ($process.MainWindowTitle -like 'WhyNoMe*') { break }
+            }
+            if ($process.MainWindowTitle -notlike 'WhyNoMe*') { throw "Search window missing" }
+          } finally {
+            if (!$process.HasExited) { $process.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhyNoMe-windows-x64
+          path: target/dist/*.zip

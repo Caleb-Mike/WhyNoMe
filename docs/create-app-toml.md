@@ -1,12 +1,16 @@
 # 手动给一个应用添加快捷键
 
+中文 · [English](create-app-toml.en.md)
+
 以 Firefox 的“新建标签页”为例，下面三步可以把它加入 WhyNoMe 的查询窗口和长按提示。
 
 ## 1. 确认应用 ID 和文件位置
 
-打开目标应用，在终端运行 `niri msg --json windows`，按窗口标题找到它，记下同一项里的 `app_id`，保留大小写。下面假设得到的是 `firefox`。
+在 Linux 的 niri 桌面打开目标应用，在终端运行 `niri msg --json windows`，按窗口标题找到它，记下同一项里的 `app_id`，保留大小写。下面假设得到的是 `firefox`。
 
 运行 `whynome init` 创建用户配置目录，再用 `whynome paths` 查看实际的 `shortcuts` 路径。在该目录下新建 `firefox.toml`，默认位置是 `~/.config/whynome/shortcuts/firefox.toml`。已有同名文件时直接编辑，保留原有条目。
+
+Windows 查询版默认使用 `%APPDATA%\WhyNoMe\shortcuts\`。在解压目录打开 PowerShell，用 `.\whynome.exe` 运行本文命令。应用 ID 可以使用统一的程序名，例如 `firefox`。
 
 ## 2. 写入一条快捷键
 

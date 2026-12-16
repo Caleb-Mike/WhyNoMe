@@ -1,7 +1,9 @@
 # WhyNoMe
 
 面向 Fedora + niri + DMS 的 Rust / GPUI 快捷键助手。产品方向见 [WhyNoMe.md](WhyNoMe.md)，数据契约见 [快捷键文档规范](docs/shortcut-format.md)。
-新增应用快捷键可直接照着[手动创建应用 TOML](docs/create-app-toml.md)操作。
+快捷键文档入门：[中文](docs/create-app-toml.md) · [English](docs/create-app-toml.en.md)。
+
+安装与打包 / Install and package：[中文与英文说明](packaging/INSTALL.md)。
 
 当前已实现按内容自适应尺寸的 GPUI 面板、niri 焦点应用查询、TOML 目录加载、用户覆盖与禁用、上下文和修饰键筛选。`watch` 模式被动监听 Linux 键盘：长按显示、松开或执行快捷键收起；默认长按 1 秒显示；支持一次授权全部键盘，包括以后新接入的键盘。尚未安装自启动服务或实现 layer-shell 覆盖层。
 

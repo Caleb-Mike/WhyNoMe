@@ -1,24 +1,32 @@
 mod catalog;
-#[cfg(any(feature = "gui", test))]
+#[cfg(all(target_os = "linux", any(feature = "gui", test)))]
 mod key_capture;
+#[cfg(target_os = "linux")]
 mod keyboard;
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", target_os = "linux"))]
 mod panel;
+#[cfg(target_os = "linux")]
 mod panel_data;
 mod presentation;
+#[cfg(target_os = "linux")]
 mod resident;
 mod search;
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", target_os = "linux"))]
 mod search_window;
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", target_os = "linux"))]
 mod shortcuts_inhibit;
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", target_os = "linux"))]
 mod text_input;
+#[cfg(target_os = "linux")]
 mod trigger;
+#[cfg(windows)]
+mod windows_search;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde::Deserialize;
-use std::{env, fs, path::PathBuf, process::Command};
+#[cfg(not(windows))]
+use std::process::Command;
+use std::{env, fs, path::PathBuf};
 
 #[derive(Parser)]
 #[command(version, about = "WhyNoMe 快捷键助手")]
@@ -112,16 +120,30 @@ fn config_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(path) = explicit {
         return Ok(path);
     }
-    if let Some(path) = env::var_os("XDG_CONFIG_HOME").filter(|p| !p.is_empty()) {
-        let path = PathBuf::from(path);
-        ensure!(path.is_absolute(), "XDG_CONFIG_HOME must be absolute");
-        return Ok(path.join("whynome"));
+    #[cfg(windows)]
+    {
+        return Ok(
+            PathBuf::from(env::var_os("APPDATA").context("APPDATA is unset")?).join("WhyNoMe"),
+        );
     }
-    Ok(
-        PathBuf::from(env::var_os("HOME").context("HOME is unset; use --config-dir")?)
-            .join(".config/whynome"),
-    )
+    #[cfg(not(windows))]
+    {
+        if let Some(path) = env::var_os("XDG_CONFIG_HOME").filter(|p| !p.is_empty()) {
+            let path = PathBuf::from(path);
+            ensure!(path.is_absolute(), "XDG_CONFIG_HOME must be absolute");
+            return Ok(path.join("whynome"));
+        }
+        Ok(
+            PathBuf::from(env::var_os("HOME").context("HOME is unset; use --config-dir")?)
+                .join(".config/whynome"),
+        )
+    }
 }
+#[cfg(windows)]
+fn focused_app() -> Result<Option<String>> {
+    Ok(None)
+}
+#[cfg(not(windows))]
 fn focused_app() -> Result<Option<String>> {
     let output = Command::new("niri")
         .args(["msg", "--json", "focused-window"])
@@ -141,14 +163,21 @@ fn focused_app() -> Result<Option<String>> {
 fn main() -> Result<()> {
     let args = Args::parse();
     let root = config_root(args.config_dir)?;
+    #[cfg(windows)]
+    let action = args.command.unwrap_or(Action::Search {
+        query: vec![],
+        record: false,
+        toggle: false,
+    });
+    #[cfg(not(windows))]
     let action = args.command.unwrap_or(Action::Watch {
         trigger: None,
         device: vec![],
     });
     if matches!(action, Action::PanelWorker) {
-        #[cfg(feature = "gui")]
+        #[cfg(all(feature = "gui", target_os = "linux"))]
         return panel::run_worker();
-        #[cfg(not(feature = "gui"))]
+        #[cfg(not(all(feature = "gui", target_os = "linux")))]
         anyhow::bail!("panel-worker requires the gui feature");
     }
     match action {
@@ -177,6 +206,9 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Action::Doctor => {
+            #[cfg(windows)]
+            println!("Windows x64 search edition");
+            #[cfg(not(windows))]
             println!(
                 "Wayland: {:?}\nniri socket: {:?}\nFocused app: {:?}",
                 env::var_os("WAYLAND_DISPLAY"),
@@ -225,7 +257,9 @@ fn main() -> Result<()> {
         toggle,
     } = &action
     {
-        #[cfg(feature = "gui")]
+        #[cfg(windows)]
+        return windows_search::run(catalog, &query.join(" "), *record, *toggle);
+        #[cfg(all(feature = "gui", target_os = "linux"))]
         return search_window::run(
             &root,
             catalog,
@@ -233,12 +267,17 @@ fn main() -> Result<()> {
             *record,
             *toggle,
         );
-        #[cfg(not(feature = "gui"))]
+        #[cfg(not(any(windows, all(feature = "gui", target_os = "linux"))))]
         {
             let _ = (query, record, toggle);
             anyhow::bail!("search requires the gui feature");
         }
     }
+    #[cfg(not(target_os = "linux"))]
+    if matches!(action, Action::Watch { .. }) {
+        anyhow::bail!("Global hold hints currently require Linux");
+    }
+    #[cfg(target_os = "linux")]
     if let Action::Watch { trigger, device } = action {
         let Some(_instance) = resident::lock(&root)? else {
             return Ok(());
@@ -292,13 +331,13 @@ fn main() -> Result<()> {
         .filter(|entry| search::matches(entry, filter.query.as_deref().unwrap_or("")))
         .collect();
     if preview {
-        #[cfg(feature = "gui")]
+        #[cfg(all(feature = "gui", target_os = "linux"))]
         panel::run(
             entries,
             app.unwrap_or_else(|| "desktop".into()),
             filter.prefix.unwrap_or_else(|| "全部按键".into()),
         )?;
-        #[cfg(not(feature = "gui"))]
+        #[cfg(not(all(feature = "gui", target_os = "linux")))]
         anyhow::bail!("preview requires the gui feature; run cargo build");
     } else {
         for entry in entries {

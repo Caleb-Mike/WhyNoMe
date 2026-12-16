@@ -202,7 +202,7 @@ impl Catalog {
             .cloned()
             .collect()
     }
-    #[cfg(feature = "gui")]
+    #[cfg(any(windows, feature = "gui"))]
     pub fn all(&self) -> Vec<Shortcut> {
         self.entries
             .values()
