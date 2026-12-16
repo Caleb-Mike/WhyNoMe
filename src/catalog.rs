@@ -202,6 +202,14 @@ impl Catalog {
             .cloned()
             .collect()
     }
+    #[cfg(feature = "gui")]
+    pub fn all(&self) -> Vec<Shortcut> {
+        self.entries
+            .values()
+            .filter(|s| s.enabled)
+            .cloned()
+            .collect()
+    }
     pub fn len(&self) -> usize {
         self.entries.len()
     }

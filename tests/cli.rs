@@ -122,3 +122,18 @@ fn config_version_and_bounds_are_enforced() {
     f.write("config.toml", "schema_version=1");
     assert!(f.run(&["validate"]).status.success());
 }
+
+#[test]
+fn query_combines_action_app_and_exact_chord() {
+    let f = Fixture::new();
+    for query in ["kitty 新建标签页", "t + shift + control"] {
+        let out = f.run(&["list", "--app", "kitty", "--query", query]);
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.contains("Ctrl+Shift+T") && text.contains("新建标签页"));
+    }
+    let out = f.run(&["list", "--app", "kitty", "--query", "Ctrl+T"]);
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+}

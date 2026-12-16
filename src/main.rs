@@ -1,9 +1,19 @@
 mod catalog;
+#[cfg(any(feature = "gui", test))]
+mod key_capture;
 mod keyboard;
 #[cfg(feature = "gui")]
 mod panel;
 mod panel_data;
+mod presentation;
 mod resident;
+mod search;
+#[cfg(feature = "gui")]
+mod search_window;
+#[cfg(feature = "gui")]
+mod shortcuts_inhibit;
+#[cfg(feature = "gui")]
+mod text_input;
 mod trigger;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -35,6 +45,16 @@ enum Action {
     Paths,
     /// 输出匹配的快捷键（不打开窗口）
     List(Filter),
+    /// 打开快捷键查询主界面，可按应用、功能或组合键搜索
+    Search {
+        query: Vec<String>,
+        /// 直接进入按键录入
+        #[arg(long)]
+        record: bool,
+        /// 打开查询窗口，再次调用时收起
+        #[arg(long, conflicts_with_all = ["record", "query"])]
+        toggle: bool,
+    },
     /// 开发用面板预览
     #[command(hide = true)]
     Preview(Filter),
@@ -48,6 +68,9 @@ enum Action {
 }
 #[derive(Clone, Default, clap::Args)]
 pub struct Filter {
+    /// 按应用、功能和组合键搜索
+    #[arg(long)]
+    query: Option<String>,
     /// 手动应用 ID；缺省从 niri 读取
     #[arg(long)]
     app: Option<String>,
@@ -70,7 +93,7 @@ struct Config {
     terminal_tools: Vec<String>,
 }
 fn default_hold_ms() -> u64 {
-    1500
+    1000
 }
 fn default_trigger() -> String {
     "auto".into()
@@ -79,7 +102,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             schema_version: 1,
-            hold_ms: 1500,
+            hold_ms: 1000,
             trigger: "auto".into(),
             terminal_tools: vec![],
         }
@@ -196,6 +219,26 @@ fn main() -> Result<()> {
         println!("OK: {} shortcut records; {}", catalog.len(), root.display());
         return Ok(());
     }
+    if let Action::Search {
+        query,
+        record,
+        toggle,
+    } = &action
+    {
+        #[cfg(feature = "gui")]
+        return search_window::run(
+            &root,
+            catalog,
+            (!query.is_empty()).then(|| query.join(" ")),
+            *record,
+            *toggle,
+        );
+        #[cfg(not(feature = "gui"))]
+        {
+            let _ = (query, record, toggle);
+            anyhow::bail!("search requires the gui feature");
+        }
+    }
     if let Action::Watch { trigger, device } = action {
         let Some(_instance) = resident::lock(&root)? else {
             return Ok(());
@@ -206,6 +249,7 @@ fn main() -> Result<()> {
             device,
             catalog,
             config.terminal_tools,
+            &root,
         );
     }
     let preview = matches!(action, Action::Preview(_));
@@ -242,7 +286,11 @@ fn main() -> Result<()> {
         .map(|p| catalog::chord(p, true))
         .transpose()?
         .unwrap_or_default();
-    let entries = catalog.select(&scopes, &prefix);
+    let entries: Vec<_> = catalog
+        .select(&scopes, &prefix)
+        .into_iter()
+        .filter(|entry| search::matches(entry, filter.query.as_deref().unwrap_or("")))
+        .collect();
     if preview {
         #[cfg(feature = "gui")]
         panel::run(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual niri/Wayland regression: 1.5s gating, invisible preparation, same-surface updates and dismissal.
+"""Manual niri/Wayland regression: 1s gating, invisible preparation, same-surface updates and dismissal.
 
 Run from the repository root after cargo build. Uses a private FIFO, never injects real input.
 """
@@ -14,7 +14,7 @@ def wait_for(fn):
   time.sleep(.025)
  raise RuntimeError('timeout')
 with tempfile.TemporaryDirectory(prefix='whynome-live-') as root:
- r=Path(root);(r/'config.toml').write_text('schema_version=1\nhold_ms=1500\ntrigger="auto"\n');(r/'shortcuts').mkdir()
+ r=Path(root);(r/'config.toml').write_text('schema_version=1\nhold_ms=1000\ntrigger="auto"\n');(r/'shortcuts').mkdir()
  doc='schema_version=1\n'
  for id,key,action in [('ctrl','Ctrl+C','复制'),('super','Super+T','打开终端'),('combo','Ctrl+Shift+V','粘贴')]:
   doc+=f'[[shortcuts]]\nid="test.{id}"\nscope="desktop"\nkeys=["{key}"]\naction="{action}"\nsource="test"\n'
@@ -32,10 +32,10 @@ with tempfile.TemporaryDirectory(prefix='whynome-live-') as root:
  def shown(prefix):return next((w for w in own() if w.get('title')=='WhyNoMe · '+prefix),None)
  def event(code,value):os.write(fd,struct.pack('llHHi',0,0,1,code,value))
  try:
-  time.sleep(.2);t=time.monotonic();event(29,1);time.sleep(1.35);assert not shown('Ctrl'),'popup appeared before 1.5 seconds'
+  time.sleep(.2);t=time.monotonic();event(29,1);time.sleep(.85);assert not shown('Ctrl'),'popup appeared before 1 second'
   ctrl=wait_for(lambda:shown('Ctrl'));elapsed=time.monotonic()-t
-  assert elapsed>=1.5 and elapsed<2.5,elapsed
-  print('PASS: threshold 1.5s; first visible-ready window after %.3fs with size %s'%(elapsed,ctrl['layout']['window_size']),flush=True)
+  assert elapsed>=1.0 and elapsed<2.5,elapsed
+  print('PASS: threshold 1s; first visible-ready window after %.3fs with size %s'%(elapsed,ctrl['layout']['window_size']),flush=True)
   assert ctrl['layout']['window_size'][1]<500 and not ctrl['is_focused']
   first_id=ctrl['id'];first_pid=ctrl['pid'];event(42,1)
   states=[]
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='whynome-live-') as root:
   print('PASS: adding Alt reused the same surface',flush=True)
   event(46,1);wait_for(lambda:not own());print('PASS: executing a shortcut still immediately closed the panel',flush=True)
   event(46,0);event(56,0);event(42,0);event(29,0)
-  time.sleep(.08);event(29,1);time.sleep(1.2)
+  time.sleep(.08);event(29,1);time.sleep(.7)
   assert not shown('Ctrl')
   preparing=own()
   if preparing:

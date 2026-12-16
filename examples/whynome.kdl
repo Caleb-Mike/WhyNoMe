@@ -1,5 +1,5 @@
 // 可选：把此规则加入 niri 配置，使预览面板靠右浮动且打开时不自动聚焦。
-// 不包含任何全局按键绑定。应用不会自动修改你的桌面配置。
+// 包含 Super + / 打开查询的全局绑定；加入配置前可自行调整。
 window-rule {
     match app-id=r#"^io\.whynome\.WhyNoMe$"#
     open-floating true
@@ -9,4 +9,17 @@ window-rule {
     default-column-width { fixed 480; }
     default-window-height { fixed 200; }
     default-floating-position x=16 y=16 relative-to="top-right"
+}
+
+// Query window accepts focus and stays separate from the passive overlay.
+window-rule {
+    match app-id=r#"^io\.whynome\.WhyNoMe\.Search$"#
+    open-floating true
+    default-column-width { fixed 1000; }
+    default-window-height { fixed 680; }
+}
+
+// Open or focus WhyNoMe search without waiting for the hold overlay.
+binds {
+    Mod+Slash repeat=false allow-inhibiting=false hotkey-overlay-title="显示／收起 WhyNoMe 快捷键查询" { spawn "whynome" "search" "--toggle"; }
 }

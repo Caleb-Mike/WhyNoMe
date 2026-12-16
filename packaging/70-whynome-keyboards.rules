@@ -1,0 +1,3 @@
+# WhyNoMe: allow the active local desktop session to read current and future keyboards.
+# Runs before 73-seat-late.rules applies logind's session-scoped ACLs.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"

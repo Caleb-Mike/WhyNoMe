@@ -7,3 +7,8 @@ Icon=input-keyboard
 Terminal=false
 Categories=Utility;
 StartupNotify=false
+Actions=Search;
+
+[Desktop Action Search]
+Name=查询快捷键
+Exec=whynome search

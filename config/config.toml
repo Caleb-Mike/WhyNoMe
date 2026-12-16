@@ -1,5 +1,5 @@
 schema_version = 1
-hold_ms = 1500
+hold_ms = 1000
 # 自动按当前按住的 Ctrl / Alt / Shift / Super 及其组合触发和筛选。
 trigger = "auto"
 # kitty 内的工具无法仅靠窗口 app_id 判断，可手动指定。

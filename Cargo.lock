@@ -6161,11 +6161,16 @@ dependencies = [
  "gpui",
  "ksni",
  "libc",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "signal-hook",
  "toml 0.8.23",
+ "unicode-segmentation",
  "unicode-width",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols 0.32.13",
 ]
 
 [[package]]

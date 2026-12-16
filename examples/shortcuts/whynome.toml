@@ -1,0 +1,8 @@
+schema_version = 1
+
+[[shortcuts]]
+id = "whynome.search"
+scope = "desktop"
+keys = ["Super+Slash"]
+action = "显示／收起 WhyNoMe 快捷键查询"
+source = "examples/whynome.kdl；需要应用对应的 niri 绑定"

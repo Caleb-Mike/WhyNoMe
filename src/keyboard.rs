@@ -2,7 +2,7 @@
 use crate::{
     catalog::Catalog,
     panel_data::PanelData,
-    resident::{Control, Status},
+    resident::{Control, KeyboardStatus, Status},
     trigger::{Effect, Hold},
 };
 use anyhow::{Context, Result, ensure};
@@ -189,6 +189,17 @@ impl Trigger {
             Self::Fixed(c) => c.down(held),
         }
     }
+    fn supports_keys(&self, words: &[u64]) -> bool {
+        let has = |code: u16| {
+            words
+                .get(usize::from(code) / 64)
+                .is_some_and(|word| word & (1 << (usize::from(code) % 64)) != 0)
+        };
+        match self {
+            Self::Automatic => [29, 97, 42, 54, 56, 100, 125, 126].into_iter().any(has),
+            Self::Fixed(chord) => chord.groups.iter().flatten().copied().any(has),
+        }
+    }
     fn label(&self) -> String {
         match self {
             Self::Automatic => "任意修饰键".into(),
@@ -311,13 +322,20 @@ impl Session {
         self.suppressed = true;
         self.hold.cancel()
     }
+    fn input_lost(&mut self, remaining: &BTreeSet<u16>) -> Effect {
+        let effect = self.reset();
+        // Losing the only held modifier is already a full release. Do not
+        // swallow the first fresh press on a reconnected keyboard.
+        self.suppressed = !self.trigger.released(remaining);
+        effect
+    }
 }
 
-fn keyboard_paths() -> Vec<PathBuf> {
+fn keyboard_paths(trigger: &Trigger) -> Vec<PathBuf> {
     let Ok(paths) = fs::read_dir("/sys/class/input") else {
         return vec![];
     };
-    paths
+    let mut paths: Vec<_> = paths
         .filter_map(|p| p.ok())
         .filter(|p| p.file_name().to_string_lossy().starts_with("event"))
         .filter(|p| {
@@ -329,10 +347,38 @@ fn keyboard_paths() -> Vec<PathBuf> {
                 .rev()
                 .filter_map(|s| u64::from_str_radix(s, 16).ok())
                 .collect();
-            let has = |k: usize| words.get(k / 64).is_some_and(|w| w & (1 << (k % 64)) != 0);
-            (has(30) && has(57)) || has(59)
+            trigger.supports_keys(&words)
         })
         .map(|p| Path::new("/dev/input").join(p.file_name()))
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn keyboard_status(paths: &[PathBuf], devices: &BTreeMap<PathBuf, Device>) -> Vec<KeyboardStatus> {
+    paths
+        .iter()
+        .map(|path| {
+            let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            let name = canonical
+                .file_name()
+                .and_then(|file| {
+                    fs::read_to_string(Path::new("/sys/class/input").join(file).join("device/name"))
+                        .ok()
+                })
+                .map(|name| name.trim().to_owned())
+                .unwrap_or_else(|| {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                });
+            KeyboardStatus {
+                path: path.clone(),
+                name,
+                listening: devices.contains_key(path),
+            }
+        })
         .collect()
 }
 fn open_device(path: &Path) -> Result<Device> {
@@ -354,19 +400,27 @@ pub fn watch(
     explicit: Vec<PathBuf>,
     catalog: Catalog,
     terminal_tools: Vec<String>,
+    root: &Path,
 ) -> Result<()> {
     let paths = if explicit.is_empty() {
-        keyboard_paths()
+        keyboard_paths(&trigger)
     } else {
         explicit.clone()
     };
     let mut devices = BTreeMap::new();
-    for path in paths {
-        match open_device(&path) {
+    for path in &paths {
+        match open_device(path) {
             Ok(device) => {
-                devices.insert(path, device);
+                devices.insert(path.clone(), device);
             }
-            Err(error) if !explicit.is_empty() => return Err(error),
+            Err(error)
+                if !explicit.is_empty()
+                    && !error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                        error.kind() == std::io::ErrorKind::PermissionDenied
+                    }) =>
+            {
+                return Err(error);
+            }
             Err(_) => {}
         }
     }
@@ -376,15 +430,13 @@ pub fn watch(
     let control = Arc::new(Control::default());
     control.ready.store(!devices.is_empty(), Ordering::Relaxed);
     let label = trigger.label();
-    let authorization = keyboard_paths()
-        .into_iter()
-        .filter(|p| open_device(p).is_err())
-        .collect();
+    let initial_status = keyboard_status(&paths, &devices);
     let mut status = Status::start(
         control.clone(),
         label,
         threshold.as_secs_f32(),
-        authorization,
+        initial_status,
+        root,
     )?;
     let stopped = Arc::new(AtomicBool::new(false));
     let signal_ids = [
@@ -445,11 +497,15 @@ pub fn watch(
             device.pending.drain(..complete);
         }
         if !lost.is_empty() {
-            session.reset();
             panel.hide();
             for path in lost {
                 devices.remove(&path);
             }
+            let remaining = devices
+                .values()
+                .flat_map(|device| device.held.iter().copied())
+                .collect();
+            session.input_lost(&remaining);
         }
         let enabled = control.enabled.load(Ordering::Relaxed);
         if !enabled {
@@ -503,25 +559,31 @@ pub fn watch(
             let prefix = session.prefix();
             let label = prefix.as_deref().unwrap_or("全部按键");
             if panel.prefix.as_deref() != Some(label) || panel.visible != visible {
-                panel.update(snapshot(&catalog, &terminal_tools, prefix, visible)?)?;
+                let data = snapshot(&catalog, &terminal_tools, prefix, visible)?;
+                if data.app == "io.whynome.WhyNoMe.Search" {
+                    session.reset();
+                    panel.hide();
+                } else {
+                    panel.update(data)?;
+                }
             }
         }
 
         if refresh.elapsed() >= Duration::from_secs(1) {
             let paths = if explicit.is_empty() {
-                keyboard_paths()
+                keyboard_paths(&session.trigger)
             } else {
                 explicit.clone()
             };
-            for path in paths {
-                if !devices.contains_key(&path)
-                    && let Ok(device) = open_device(&path)
+            for path in &paths {
+                if !devices.contains_key(path)
+                    && let Ok(device) = open_device(path)
                 {
-                    devices.insert(path, device);
+                    devices.insert(path.clone(), device);
                 }
             }
             control.ready.store(!devices.is_empty(), Ordering::Relaxed);
-            status.refresh();
+            status.refresh(keyboard_status(&paths, &devices));
             refresh = Instant::now();
         }
         std::thread::sleep(Duration::from_millis(8));
@@ -536,6 +598,63 @@ pub fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn capabilities(keys: &[u16]) -> Vec<u64> {
+        let mut words = vec![0; 3];
+        for &key in keys {
+            words[usize::from(key) / 64] |= 1 << (usize::from(key) % 64);
+        }
+        words
+    }
+    #[test]
+    fn auto_mode_does_not_count_function_only_devices_as_modifier_sources() {
+        let touchbar = capabilities(&[59, 88]);
+        let keyboard = capabilities(&[30, 57, 29, 42, 56, 125, 59, 88]);
+        assert!(!Trigger::Automatic.supports_keys(&touchbar));
+        assert!(Trigger::Automatic.supports_keys(&keyboard));
+        assert!(Trigger::parse("F12").unwrap().supports_keys(&touchbar));
+        assert!(
+            !Trigger::parse("Ctrl+Shift")
+                .unwrap()
+                .supports_keys(&touchbar)
+        );
+    }
+    #[test]
+    fn inventory_retains_unreadable_keyboards_when_another_is_listening() {
+        let a = PathBuf::from("/test-input/keyboard-a");
+        let b = PathBuf::from("/test-input/hhkb");
+        let make_device = || Device {
+            file: File::open("/dev/null").unwrap(),
+            pending: vec![],
+            held: BTreeSet::new(),
+        };
+        let mut devices = BTreeMap::from([(a.clone(), make_device())]);
+        let initial = keyboard_status(std::slice::from_ref(&a), &devices);
+        let plugged = keyboard_status(&[a.clone(), b.clone()], &devices);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(plugged.len(), 2);
+        assert!(plugged[0].listening);
+        assert!(!plugged[1].listening);
+        assert_ne!(initial, plugged);
+        devices.insert(b.clone(), make_device());
+        let authorized = keyboard_status(&[a, b], &devices);
+        assert!(authorized.iter().all(|keyboard| keyboard.listening));
+        assert_ne!(plugged, authorized);
+    }
+    #[test]
+    fn reconnect_accepts_first_press_but_waits_for_other_held_modifiers() {
+        let mut s = auto_session();
+        s.event(&BTreeSet::from([125]), 125, true, Duration::ZERO);
+        assert_eq!(s.hold.tick(Duration::from_secs(3)), Effect::Show);
+        assert_eq!(s.input_lost(&BTreeSet::new()), Effect::Hide);
+        s.event(&BTreeSet::from([29]), 29, true, Duration::from_secs(4));
+        assert_eq!(s.hold.tick(Duration::from_secs(7)), Effect::Show);
+        s.input_lost(&BTreeSet::from([42]));
+        s.event(&BTreeSet::from([29, 42]), 29, true, Duration::from_secs(8));
+        assert_eq!(s.hold.tick(Duration::from_secs(11)), Effect::None);
+        s.event(&BTreeSet::new(), 42, false, Duration::from_secs(12));
+        s.event(&BTreeSet::from([29]), 29, true, Duration::from_secs(13));
+        assert_eq!(s.hold.tick(Duration::from_secs(16)), Effect::Show);
+    }
     fn auto_session() -> Session {
         Session {
             trigger: Trigger::Automatic,

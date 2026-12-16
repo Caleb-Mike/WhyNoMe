@@ -13,6 +13,90 @@ pub struct Control {
     pub stopped: AtomicBool,
     pub ready: AtomicBool,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyboardStatus {
+    pub path: std::path::PathBuf,
+    pub name: String,
+    pub listening: bool,
+}
+
+#[cfg(feature = "tray")]
+fn authorization_path(path: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::FileTypeExt;
+    let path = fs::canonicalize(path).ok()?;
+    let name = path.file_name()?.to_str()?;
+    let index = name.strip_prefix("event")?;
+    if path.parent()? != Path::new("/dev/input")
+        || index.is_empty()
+        || !index.bytes().all(|c| c.is_ascii_digit())
+        || !fs::metadata(&path).ok()?.file_type().is_char_device()
+    {
+        return None;
+    }
+    Some(path)
+}
+
+#[cfg(feature = "tray")]
+fn authorize(paths: Vec<std::path::PathBuf>) {
+    // The menu callback is the user's explicit request. Polkit owns the
+    // authentication dialog; passwords never enter this process.
+    std::thread::spawn(move || {
+        let acl = format!("u:{}:r", unsafe { libc::geteuid() });
+        let paths: Vec<_> = paths
+            .iter()
+            .filter_map(|path| authorization_path(path))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        match std::process::Command::new("pkexec")
+            .arg("/usr/bin/setfacl")
+            .args(["-m", &acl])
+            .args(paths)
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            _ => eprintln!("键盘授权未完成"),
+        }
+    });
+}
+#[cfg(feature = "tray")]
+fn authorize_all() {
+    std::thread::spawn(|| {
+        match std::process::Command::new("pkexec")
+            .args([
+                "/bin/sh",
+                "-c",
+                include_str!("../packaging/authorize-keyboards.sh"),
+            ])
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            _ => eprintln!("全键盘授权未完成"),
+        }
+    });
+}
+
+#[cfg(feature = "tray")]
+fn open_search(root: &Path) {
+    let root = root.to_owned();
+    std::thread::spawn(move || {
+        let result = (|| -> Result<()> {
+            std::process::Command::new(std::env::current_exe()?)
+                .arg("--config-dir")
+                .arg(root)
+                .arg("search")
+                .spawn()?
+                .wait()?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            eprintln!("无法打开查询界面：{error:#}");
+        }
+    });
+}
+
 impl Default for Control {
     fn default() -> Self {
         Self {
@@ -24,18 +108,22 @@ impl Default for Control {
 }
 
 pub fn lock(root: &Path) -> Result<Option<File>> {
+    lock_named(root, "resident.lock")
+}
+
+pub fn lock_named(root: &Path, name: &str) -> Result<Option<File>> {
     fs::create_dir_all(root)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join("resident.lock"))?;
+        .open(root.join(name))?;
     // The descriptor stays alive until the resident process exits.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let error = std::io::Error::last_os_error();
         if error.kind() == std::io::ErrorKind::WouldBlock {
-            eprintln!("WhyNoMe 已在状态栏运行");
+            eprintln!("WhyNoMe 实例已运行：{name}");
             return Ok(None);
         }
         return Err(error).context("无法锁定 WhyNoMe 常驻实例");
@@ -48,20 +136,34 @@ pub struct Tray {
     pub control: Arc<Control>,
     pub trigger: String,
     pub seconds: f32,
-    pub authorization: Vec<std::path::PathBuf>,
+    pub keyboards: Vec<KeyboardStatus>,
+    pub root: std::path::PathBuf,
 }
 #[cfg(feature = "tray")]
 impl Tray {
     fn description(&self) -> String {
+        let listening = self.keyboards.iter().filter(|k| k.listening).count();
+        let pending = self.keyboards.len() - listening;
         if !self.control.enabled.load(Ordering::Relaxed) {
             return "已暂停快捷键提示".into();
         }
         if !self.control.ready.load(Ordering::Relaxed) {
-            return "需要键盘读取授权".into();
+            return if self.keyboards.is_empty() {
+                "未发现可用键盘".into()
+            } else {
+                format!("需要键盘读取授权（{} 个）", pending)
+            };
         }
         format!(
-            "长按 {} {:.1} 秒显示，松开即收起",
-            self.trigger, self.seconds
+            "已监听 {} 个键盘{} · 长按 {} {:.1} 秒",
+            listening,
+            if pending == 0 {
+                String::new()
+            } else {
+                format!("，{} 个待授权", pending)
+            },
+            self.trigger,
+            self.seconds,
         )
     }
 }
@@ -72,6 +174,9 @@ impl ksni::Tray for Tray {
     }
     fn title(&self) -> String {
         format!("WhyNoMe · {}", self.description())
+    }
+    fn activate(&mut self, _: i32, _: i32) {
+        open_search(&self.root);
     }
     fn icon_name(&self) -> String {
         "input-keyboard-symbolic".into()
@@ -84,8 +189,15 @@ impl ksni::Tray for Tray {
         }
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::{CheckmarkItem, StandardItem};
+        use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
         let mut menu = vec![
+            StandardItem {
+                label: "打开快捷键查询".into(),
+                icon_name: "system-search".into(),
+                activate: Box::new(|this: &mut Self| open_search(&this.root)),
+                ..Default::default()
+            }
+            .into(),
             StandardItem {
                 label: self.description(),
                 enabled: false,
@@ -102,38 +214,46 @@ impl ksni::Tray for Tray {
             }
             .into(),
         ];
-        if !self.control.ready.load(Ordering::Relaxed) {
-            menu.push(
-                StandardItem {
-                    label: "授权键盘读取…".into(),
-                    enabled: !self.authorization.is_empty(),
-                    activate: Box::new(|this: &mut Self| {
-                        let paths = this.authorization.clone();
-                        // Only invoked by the user's explicit tray-menu click. Polkit
-                        // handles authentication; no password reaches this application.
-                        std::thread::spawn(move || {
-                            let acl = format!("u:{}:r", unsafe { libc::geteuid() });
-                            for path in paths {
-                                match std::process::Command::new("pkexec")
-                                    .arg("/usr/bin/setfacl")
-                                    .args(["-m", &acl])
-                                    .arg(&path)
-                                    .status()
-                                {
-                                    Ok(status) if status.success() => {}
-                                    _ => {
-                                        eprintln!("键盘授权未完成：{}", path.display());
-                                        break;
-                                    }
+        menu.push(
+            StandardItem {
+                label: "一次授权所有键盘（含以后接入）…".into(),
+                activate: Box::new(|_: &mut Self| authorize_all()),
+                ..Default::default()
+            }
+            .into(),
+        );
+        menu.push(
+            SubMenu {
+                label: "键盘".into(),
+                submenu: self
+                    .keyboards
+                    .iter()
+                    .map(|keyboard| {
+                        let path = keyboard.path.clone();
+                        StandardItem {
+                            label: format!(
+                                "{} · {}",
+                                keyboard.name,
+                                if keyboard.listening {
+                                    "监听中"
+                                } else if authorization_path(&keyboard.path).is_some() {
+                                    "点击授权…"
+                                } else {
+                                    "无法读取"
                                 }
-                            }
-                        });
-                    }),
-                    ..Default::default()
-                }
-                .into(),
-            );
-        }
+                            ),
+                            enabled: !keyboard.listening
+                                && authorization_path(&keyboard.path).is_some(),
+                            activate: Box::new(move |_: &mut Self| authorize(vec![path.clone()])),
+                            ..Default::default()
+                        }
+                        .into()
+                    })
+                    .collect(),
+                ..Default::default()
+            }
+            .into(),
+        );
         menu.push(ksni::MenuItem::Separator);
         menu.push(
             StandardItem {
@@ -156,14 +276,15 @@ pub struct Status {
     #[cfg(feature = "tray")]
     control: Arc<Control>,
     #[cfg(feature = "tray")]
-    last: (bool, bool),
+    last: (bool, bool, Vec<KeyboardStatus>),
 }
 impl Status {
     pub fn start(
         control: Arc<Control>,
         trigger: String,
         seconds: f32,
-        authorization: Vec<std::path::PathBuf>,
+        keyboards: Vec<KeyboardStatus>,
+        root: &Path,
     ) -> Result<Self> {
         #[cfg(feature = "tray")]
         {
@@ -172,34 +293,40 @@ impl Status {
                 control: control.clone(),
                 trigger,
                 seconds,
-                authorization,
+                keyboards,
+                root: root.to_owned(),
             }
             .spawn()
             .context("无法连接状态栏托盘")?;
             Ok(Self {
                 handle,
                 control,
-                last: (false, false),
+                last: (false, false, vec![]),
             })
         }
         #[cfg(not(feature = "tray"))]
         {
-            let _ = (control, trigger, seconds, authorization);
+            let _ = (control, trigger, seconds, keyboards, root);
             Ok(Self {})
         }
     }
-    pub fn refresh(&mut self) {
+    pub fn refresh(&mut self, keyboards: Vec<KeyboardStatus>) {
         #[cfg(feature = "tray")]
         {
             let current = (
                 self.control.ready.load(Ordering::Relaxed),
                 self.control.enabled.load(Ordering::Relaxed),
+                keyboards.clone(),
             );
             if current != self.last {
-                let _ = self.handle.update(|_| {});
+                let _ = self.handle.update(move |tray| {
+                    tray.keyboards = keyboards;
+                });
                 self.last = current;
             }
         }
+        #[cfg(not(feature = "tray"))]
+        let _ = keyboards;
     }
 }
 impl Drop for Status {

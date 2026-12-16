@@ -7,7 +7,7 @@ description = "Contextual shortcut reference for niri desktops"
 [features]
 default = ["gui", "tray"]
 tray = ["dep:ksni"]
-gui = ["dep:gpui"]
+gui = ["dep:gpui", "dep:unicode-segmentation", "dep:raw-window-handle", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols"]
 
 [dependencies]
 anyhow = "1"
@@ -16,9 +16,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 unicode-width = "0.2"
+unicode-segmentation = { version = "1", optional = true }
 libc = "0.2"
 signal-hook = "0.3"
 ksni = { version = "=0.3.8", features = ["blocking"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+wayland-client = { version = "0.31", optional = true }
+wayland-backend = { version = "0.3", features = ["client_system"], optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"], optional = true }
 gpui = { version = "=0.2.2", default-features = false, features = ["wayland"], optional = true }
 
 [profile.dev]
